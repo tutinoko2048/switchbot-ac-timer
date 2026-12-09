@@ -42,21 +42,18 @@ type SendResult = { deviceId: string; command: string } & (
 
 type OnResult = (result: SendResult) => Promise<unknown>;
 
+type Command = { commandName: string; parameter?: string };
+
 /**
- * 全デバイスに同じコマンドを送る。
+ * 各デバイスにコマンドを送る。getCommand でデバイスごとにコマンドを変えられる。
  * 1台が失敗しても残りのデバイスには送り続ける。onResult はデバイスごとに呼ばれる (ログを残すのに使う)
  */
-async function sendCommands(
-  deviceIds: string[],
-  commandName: string,
-  parameter: string | undefined,
-  onResult?: OnResult,
-) {
-  // ログにはどの設定で送ったかも残す (例: "setAll 26,2,1,on")
-  const command = parameter ? `${commandName} ${parameter}` : commandName;
-
+async function sendCommands(deviceIds: string[], getCommand: (deviceId: string) => Command, onResult?: OnResult) {
   const failures: { deviceId: string; message: string }[] = [];
   for (const deviceId of deviceIds) {
+    const { commandName, parameter } = getCommand(deviceId);
+    // ログにはどの設定で送ったかも残す (例: "setAll 26,2,1,on")
+    const command = parameter ? `${commandName} ${parameter}` : commandName;
     try {
       if (parameter) {
         await switchBotClient.sendDeviceControl(deviceId, commandName, parameter);
@@ -74,17 +71,39 @@ async function sendCommands(
 }
 
 /**
+ * 物理デバイス (プラグミニなど) の ID の一覧。setAll はエアコンのリモコン用なので、物理デバイスを見分けるのに使う。
+ * 取得に失敗したら空にする (全デバイスをリモコンとして扱う、従来どおりの動作になる)
+ */
+async function getPhysicalDeviceIds() {
+  try {
+    const data = await switchBotClient.getDevices();
+    return new Set((data.body?.deviceList ?? []).map((d) => d.deviceId));
+  } catch (e) {
+    console.error('Failed to get device list:', e);
+    return new Set<string>();
+  }
+}
+
+/**
  * デバイスの電源を入れる。
- * 運転設定があれば setAll でその設定にし、なければ turnOn (通常は前回の設定を復元する) を送る
+ * 運転設定があれば setAll でその設定にし、なければ turnOn (通常は前回の設定を復元する) を送る。
+ * 物理デバイス (プラグミニなど) には運転設定があっても turnOn を送る
  */
 export async function sendTurnOnCommands(deviceIds: string[], acSettings: AcSettings | null, onResult?: OnResult) {
-  if (acSettings) return sendCommands(deviceIds, 'setAll', toSetAllParameter(acSettings), onResult);
-  return sendCommands(deviceIds, 'turnOn', undefined, onResult);
+  if (!acSettings) return sendCommands(deviceIds, () => ({ commandName: 'turnOn' }), onResult);
+
+  const physicalDeviceIds = await getPhysicalDeviceIds();
+  const setAll = { commandName: 'setAll', parameter: toSetAllParameter(acSettings) };
+  return sendCommands(
+    deviceIds,
+    (deviceId) => (physicalDeviceIds.has(deviceId) ? { commandName: 'turnOn' } : setAll),
+    onResult,
+  );
 }
 
 /** デバイスの電源を切る */
 export async function sendTurnOffCommands(deviceIds: string[], onResult?: OnResult) {
-  return sendCommands(deviceIds, 'turnOff', undefined, onResult);
+  return sendCommands(deviceIds, () => ({ commandName: 'turnOff' }), onResult);
 }
 
 /** タイマーの全デバイスの電源を入れ、デバイスごとにログを残す */

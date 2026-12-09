@@ -2,6 +2,7 @@ import type { Context } from 'hono';
 import { StreamableHTTPTransport } from '@hono/mcp';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import { switchBotClient } from './lib/switchbot';
 import { sendTimerCommands, sendTurnOffCommands, sendTurnOnCommands } from './scheduler';
 import {
   acSettingsSchema,
@@ -9,7 +10,7 @@ import {
   deleteTimer,
   getHealth,
   getTimer,
-  listInfraredRemotes,
+  listDevices,
   listLogs,
   listTimers,
   timerSchema,
@@ -152,15 +153,36 @@ function createMcpServer() {
   server.registerTool(
     'list_devices',
     {
-      description: 'タイマーに設定できる SwitchBot の赤外線リモコン (エアコンなど) の ID・名前・種類を返す',
+      description:
+        'タイマーや turn_on_devices / turn_off_devices で操作できる SwitchBot のデバイスの ID・名前・種類を返す。赤外線リモコン (エアコンなど) は remoteType、物理デバイス (プラグミニなど) は deviceType を持つ',
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
     async () => {
       try {
-        const remotes = await listInfraredRemotes();
-        return json(remotes.map(({ deviceId, deviceName, remoteType }) => ({ deviceId, deviceName, remoteType })));
+        return json(await listDevices());
       } catch (e: any) {
         return error(`デバイス一覧を取得できませんでした: ${e.message}`);
+      }
+    },
+  );
+
+  server.registerTool(
+    'get_device_status',
+    {
+      description:
+        '物理デバイス (プラグミニなど) の現在の状態を返す。中身はデバイスの種類によって異なる (プラグミニなら power: "on"/"off" や weight (消費電力) など)。赤外線リモコンの状態は取得できない',
+      inputSchema: { deviceId: z.string().describe('物理デバイスの ID (list_devices で deviceType を持つもの)') },
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    async ({ deviceId }) => {
+      try {
+        const data = await switchBotClient.getDeviceStatus(deviceId);
+        if (data.statusCode !== 100) {
+          return error(`デバイスの状態を取得できませんでした: ${data.statusCode} ${data.message}`);
+        }
+        return json(data.body);
+      } catch (e: any) {
+        return error(`デバイスの状態を取得できませんでした: ${e.message}`);
       }
     },
   );

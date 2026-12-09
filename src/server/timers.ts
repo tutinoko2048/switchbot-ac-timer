@@ -54,10 +54,23 @@ export function listLogs(limit = 15) {
   return db.select().from(logs).orderBy(desc(logs.executedAt), desc(logs.id)).limit(limit).all();
 }
 
-/** タイマーに設定できる赤外線リモコン (エアコンなど) の一覧 */
-export async function listInfraredRemotes() {
+/**
+ * 操作できるデバイスの一覧。赤外線リモコン (エアコンなど) と物理デバイス (プラグミニなど) の両方を返す。
+ * リモコンは remoteType、物理デバイスは deviceType を持つ
+ */
+export async function listDevices() {
   const data = await switchBotClient.getDevices();
-  return data.body?.infraredRemoteList ?? [];
+  const remotes = (data.body?.infraredRemoteList ?? []).map(({ deviceId, deviceName, remoteType }) => ({
+    deviceId,
+    deviceName,
+    remoteType,
+  }));
+  const physicalDevices = (data.body?.deviceList ?? []).map(({ deviceId, deviceName, deviceType }) => ({
+    deviceId,
+    deviceName,
+    deviceType,
+  }));
+  return [...remotes, ...physicalDevices];
 }
 
 // スケジューラーのチェック間隔 (15秒) に対して、これ以上止まっていたら異常とみなす

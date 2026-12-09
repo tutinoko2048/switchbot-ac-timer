@@ -63,6 +63,18 @@ export class SwitchBotClient {
     return response.json() as Promise<SwitchBotResponse<GetDevicesBody>>;
   }
 
+  /** 物理デバイス (プラグミニなど) の状態を取得する。中身はデバイスの種類によって異なる (プラグミニなら power など) */
+  async getDeviceStatus(deviceId: string): Promise<SwitchBotResponse<Record<string, unknown>>> {
+    const response = await fetch(`${this.baseUrl}/devices/${encodeURIComponent(deviceId)}/status`, {
+      headers: this.getHeaders(),
+    });
+    if (!response.ok) {
+      const text = await response.text();
+      throw new Error(`SwitchBot API Error: ${response.status} ${text}`);
+    }
+    return response.json() as Promise<SwitchBotResponse<Record<string, unknown>>>;
+  }
+
   async sendDeviceControl(
     deviceId: string,
     command: string,
